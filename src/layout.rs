@@ -56,7 +56,7 @@ fn drag_reorders_what_is_saved() {
     let to = slot(300, pcs.len(), row);
     mv(&mut pcs, from, to);
     assert_eq!(pcs, ["10.0.0.2", "10.0.0.3", "10.0.0.1"]);
-    let saved = crate::config::text(&crate::config::new_key(), &pcs, "10.0.0.1");
+    let saved = crate::config::text(&crate::config::new_key(), &pcs, "10.0.0.1", false);
     assert_eq!(crate::config::fields(&saved)[1].as_deref(), Some("10.0.0.2 10.0.0.3 10.0.0.1"));
     let me = crate::config::parse(&saved, Some("10.0.0.1"), |_| None).unwrap();
     assert_eq!((me.me, me.master), (2, 2));
