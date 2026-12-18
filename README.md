@@ -12,7 +12,7 @@ Compartilha também texto, imagens e arquivos copiados (até 100 MB).
 4. Em cada PC: `.\zero-board install`. Cada PC se reconhece pelo próprio IP na lista.
 
 Porta diferente: `192.168.0.11:25000`. Se um IP mudar, edite o `zero-board.conf` nos dois PCs e rode `install` de novo.
-Desligue o Mouse Without Borders antes: os dois capturam o mesmo mouse.
+Desligue o Mouse Without Borders antes: os dois usam a porta 15100 e capturam o mesmo mouse.
 
 Teste sem instalar: `.\zero-board run` (feche pelo ícone perto do relógio). Remover: `.\zero-board uninstall`.
 
@@ -37,7 +37,7 @@ Registro de conexão e erros: `%TEMP%\zero-board-IP.log`. As teclas digitadas nu
 
 - Tela de login, tela de bloqueio e a tela escurecida do UAC não são controladas pelo outro PC: exigiriam um serviço do sistema.
 - PCs em uma única fila horizontal. Pastas não são copiadas, só arquivos.
-- Só IPv4. Firewall: porta TCP 24900, aceita só os IPs do `layout`; o PC escuta só no IP dele.
+- Só IPv4. Firewall: porta TCP 15100, aceita só os IPs do `layout`; o PC escuta só no IP dele.
 
 ## Segurança
 

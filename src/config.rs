@@ -1,12 +1,13 @@
 //! zero-board.conf: the same file on every PC. PCs are IPv4 addresses, left to right.
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 
-pub const PORT: u16 = 24900;
+/// Same as PowerToys Mouse Without Borders, whose firewall rule may already allow it.
+pub const PORT: u16 = 15100;
 
 #[derive(Debug, PartialEq)]
 pub struct Config { pub key: [u8; 32], pub names: Vec<String>, pub addrs: Vec<String>, pub me: usize }
 
-/// "192.168.0.10" or "192.168.0.10:24900".
+/// "192.168.0.10" or "192.168.0.10:15100".
 pub fn addr(s: &str) -> Option<SocketAddr> {
     s.parse::<SocketAddrV4>().ok().or_else(|| Some(SocketAddrV4::new(s.parse::<Ipv4Addr>().ok()?, PORT))).map(Into::into)
 }
@@ -67,8 +68,8 @@ fn config() {
     let ips = ["192.168.0.10".to_string(), "192.168.0.11:2000".into()];
     let t = template(&ips).unwrap();
     let ip = |s: &str| s.parse::<IpAddr>().ok();
-    let c = parse(&t, None, |to| if to.port() == 24900 { ip("192.168.0.11") } else { None }).unwrap();
-    assert_eq!((c.me, c.addrs), (1, vec!["192.168.0.10:24900".to_string(), "192.168.0.11:2000".into()]));
+    let c = parse(&t, None, |to| if to.port() == 15100 { ip("192.168.0.11") } else { None }).unwrap();
+    assert_eq!((c.me, c.addrs), (1, vec!["192.168.0.10:15100".to_string(), "192.168.0.11:2000".into()]));
     assert_eq!(parse(&t, Some("192.168.0.10"), |_| None).unwrap().me, 0);
     assert!(parse(&t, None, |_| ip("192.168.0.99")).is_err());
     assert!(template(&["pc-a".into()]).is_err() && parse(&(t + "x = 1"), None, |_| None).is_err());
