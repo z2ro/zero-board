@@ -1,4 +1,4 @@
-//! ponte.conf: the same file on every PC. PCs are IPv4 addresses, left to right.
+//! zero-board.conf: the same file on every PC. PCs are IPv4 addresses, left to right.
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 
 pub const PORT: u16 = 24900;
