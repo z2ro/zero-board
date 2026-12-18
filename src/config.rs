@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 pub const PORT: u16 = 15100;
 
 #[derive(Debug, PartialEq)]
-pub struct Config { pub key: [u8; 32], pub names: Vec<String>, pub addrs: Vec<String>, pub me: usize }
+pub struct Config { pub key: [u8; 32], pub names: Vec<String>, pub addrs: Vec<String>, pub me: usize, pub master: usize }
 
 /// "192.168.0.10" or "192.168.0.10:15100".
 pub fn addr(s: &str) -> Option<SocketAddr> {
@@ -26,7 +26,7 @@ pub fn template(ips: &[String]) -> Result<String, String> {
     let key: String = key.iter().map(|b| format!("{b:02x}")).collect();
     Ok(format!("# Use este mesmo arquivo em todos os PCs. A chave é uma senha: não compartilhe.\n\
         key = {key}\n\n# IP de cada PC, da esquerda para a direita. Reserve esses IPs no roteador.\n\
-        layout = {}\n", ips.join(" ")))
+        layout = {}\n\n# O PC principal, com o mouse e o teclado. Os outros se conectam nele.\nmaster = {}\n", ips.join(" "), ips[0]))
 }
 
 /// `me` forces which entry is this PC; otherwise it is the entry whose IP this PC uses to reach
@@ -36,7 +36,7 @@ pub fn parse(text: &str, me: Option<&str>, route: impl Fn(&SocketAddr) -> Option
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(|l| l.split_once('=').map(|(k, v)| (k.trim(), v.trim())).ok_or(format!("linha sem '=': {l}")))
         .collect::<Result<_, _>>()?;
-    if let Some((k, _)) = pairs.iter().find(|p| !["key", "layout"].contains(&p.0.to_lowercase().as_str())) {
+    if let Some((k, _)) = pairs.iter().find(|p| !["key", "layout", "master"].contains(&p.0.to_lowercase().as_str())) {
         return Err(format!("linha desconhecida: '{k}'"));
     }
     let get = |k: &str| pairs.iter().find(|p| p.0.eq_ignore_ascii_case(k)).map(|p| p.1);
@@ -47,6 +47,8 @@ pub fn parse(text: &str, me: Option<&str>, route: impl Fn(&SocketAddr) -> Option
     let names: Vec<String> = get("layout").ok_or("falta a linha 'layout'")?.split_whitespace().map(String::from).collect();
     if names.len() < 2 { return Err("'layout' precisa de pelo menos dois IPs".into()) }
     let addrs: Vec<SocketAddr> = names.iter().map(|n| addr(n).ok_or(format!("'{n}' não é um IP"))).collect::<Result<_, _>>()?;
+    let master = get("master").ok_or("falta a linha 'master'")?;
+    let master = names.iter().position(|n| n == master).ok_or(format!("'master = {master}' não está no 'layout'"))?;
     let mine: Vec<usize> = match me {
         Some(m) => names.iter().position(|n| n == m).into_iter().collect(),
         None => {
@@ -60,7 +62,7 @@ pub fn parse(text: &str, me: Option<&str>, route: impl Fn(&SocketAddr) -> Option
         [] => return Err("nenhum IP do 'layout' é deste PC (veja o seu com: ipconfig)".into()),
         _ => return Err("mais de um IP do 'layout' é deste PC".into()),
     };
-    Ok(Config { key, names, addrs: addrs.iter().map(ToString::to_string).collect(), me })
+    Ok(Config { key, names, addrs: addrs.iter().map(ToString::to_string).collect(), me, master })
 }
 
 #[test]
@@ -69,6 +71,8 @@ fn config() {
     let t = template(&ips).unwrap();
     let ip = |s: &str| s.parse::<IpAddr>().ok();
     let c = parse(&t, None, |to| if to.port() == 15100 { ip("192.168.0.11") } else { None }).unwrap();
+    assert_eq!(c.master, 0);
+    assert!(parse(&t.replace("master = 192.168.0.10", "master = 1.2.3.4"), None, |_| None).is_err());
     assert_eq!((c.me, c.addrs), (1, vec!["192.168.0.10:15100".to_string(), "192.168.0.11:2000".into()]));
     assert_eq!(parse(&t, Some("192.168.0.10"), |_| None).unwrap().me, 0);
     assert!(parse(&t, None, |_| ip("192.168.0.99")).is_err());
