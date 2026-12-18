@@ -112,6 +112,8 @@ pub struct Core {
     pub awake: bool,
     /// A hand touched this PC's mouse or keyboard since the last beat.
     active: bool,
+    /// This PC got input, by hand or from the PC that drives it, since the last `Awake` it heard.
+    busy: bool,
     pub screens: Vec<Rect>,
     links: [Vec<Option<(u64, Sender<Msg>)>>; 2],
     generation: u64,
@@ -135,7 +137,7 @@ impl Core {
         let none = || names.iter().map(|_| None).collect::<Vec<_>>();
         Core {
             links: [none(), none()],
-            names, me, master: 0, edges: true, awake: false, active: false, screens: vec![], generation: 0, cur: me,
+            names, me, master: 0, edges: true, awake: false, active: false, busy: false, screens: vec![], generation: 0, cur: me,
             held: HashMap::new(), controller: None, injected: HashMap::new(), pos: (0, 0), last_move: None,
         }
     }
@@ -202,7 +204,7 @@ impl Core {
     // ---- physical input on this PC; `true` means "swallow it" ----
 
     pub fn mouse(&mut self, pt: Pt, cursor: Pt) -> (bool, Vec<Act>) {
-        self.active = true;
+        (self.active, self.busy) = (true, true);
         if self.cur != self.me {
             // The swallowed cursor never moves, so the distance to it is the movement.
             let d = (pt.0 - cursor.0, pt.1 - cursor.1);
@@ -219,13 +221,13 @@ impl Core {
     }
 
     pub fn wheel(&mut self, horizontal: bool, delta: i32) -> bool {
-        self.active = true;
+        (self.active, self.busy) = (true, true);
         self.send(self.cur, Msg::Wheel { horizontal, delta });
         self.cur != self.me
     }
 
     pub fn key(&mut self, k: Key, now: Instant) -> (bool, Vec<Act>) {
-        self.active = true;
+        (self.active, self.busy) = (true, true);
         if !k.down {
             let to = self.held.remove(&k.vk).map_or(self.me, |h| h.0);
             self.send(to, Msg::Key(k));
@@ -277,8 +279,9 @@ impl Core {
                 if self.me == self.master {
                     for to in (0..self.names.len()).filter(|&to| to != from) { self.send(to, Msg::Awake) }
                 }
-                // In use here too, by hand or by the PC that drives it: nothing to do.
-                if !self.active && self.controller.is_none() { acts.push(Act::Poke) }
+                // Nothing to do if this PC got input since the last time it heard this. With the
+                // option off here, it is neither announced nor kept awake.
+                if !std::mem::take(&mut self.busy) && self.awake { acts.push(Act::Poke) }
                 return acts;
             }
             Msg::Exit(side, y) if from == self.cur && self.edges && !has_button(self.held.keys()) => {
@@ -287,6 +290,8 @@ impl Core {
             _ => {}
         }
         if self.controller != Some(from) { return acts }
+        // Input from the PC that drives this one is use too, for as long as it keeps coming.
+        self.busy |= matches!(m, Msg::Move(..) | Msg::Key(_) | Msg::Wheel { .. });
         match m {
             Msg::Leave => self.release(&mut acts),
             Msg::Move(dx, dy) => {
@@ -479,40 +484,65 @@ mod tests {
 
     #[test]
     fn use_on_one_pc_keeps_the_others_awake() {
-        let mut n = Net::new(3);
+        // The real shape: pc0 is the master, and pc1 and pc2 are only linked to it.
+        let names: Vec<_> = (0..3).map(|i| format!("pc{i}")).collect();
+        let mut n = Net { pcs: (0..3).map(|i| Core::new(names.clone(), i)).collect(), rx: vec![], acts: vec![vec![]; 3], now: Instant::now() };
+        for (a, b) in [(0, 1), (1, 0), (0, 2), (2, 0)] {
+            let (t, r) = channel();
+            n.pcs[a].link_up(INPUT, b, t);
+            n.rx.push((a, b, r));
+        }
+        for p in &mut n.pcs { p.awake = true }
         let pokes = |n: &Net| n.acts.iter().map(|a| a.iter().filter(|a| **a == Act::Poke).count()).collect::<Vec<_>>();
         let beat = |n: &mut Net, pc: usize| { let a = n.pcs[pc].beat(); n.acts[pc].extend(a); n.pump(); };
-        for p in &mut n.pcs { p.awake = true }
+        let tap = |n: &mut Net, pc: usize| { n.key(pc, 0x41, true); n.key(pc, 0x41, false); };
+
         // Nobody touched anything: nothing is sent.
         beat(&mut n, 0);
         assert_eq!(pokes(&n), [0, 0, 0]);
-        // Typing on pc1: the other two are poked, pc1 is not. pc2 hears it twice in this test,
-        // from pc1 and passed on by the master (pc0); real clients only have the master's link.
-        n.key(1, 0x41, true);
-        n.key(1, 0x41, false);
+        // Typing on a client: the master is poked and passes it on to the other client, once.
+        tap(&mut n, 1);
         beat(&mut n, 1);
-        assert_eq!(pokes(&n), [1, 0, 2]);
+        assert_eq!(pokes(&n), [1, 0, 1]);
         // One beat per use: without new input, the next beat is silent.
         beat(&mut n, 1);
-        assert_eq!(pokes(&n), [1, 0, 2]);
-        // Switched off on pc1: its use is not announced.
-        n.pcs[1].awake = false;
-        n.key(1, 0x41, true);
-        n.key(1, 0x41, false);
+        assert_eq!(pokes(&n), [1, 0, 1]);
+        // A PC used by hand since it last heard the news is not poked; an idle one is.
+        tap(&mut n, 1);
+        tap(&mut n, 2);
         beat(&mut n, 1);
-        assert_eq!(pokes(&n), [1, 0, 2]);
-        // pc0 drives pc1: pc0's own input is swallowed, so it pokes itself; pc1 is already
-        // getting input from pc0 and is left alone; pc2 is poked.
+        assert_eq!(pokes(&n), [2, 0, 1]);
+        // Switched off on pc1: its use is not announced, and it is not poked by the others.
+        n.pcs[1].awake = false;
+        tap(&mut n, 1);
+        beat(&mut n, 1);
+        tap(&mut n, 0);
         beat(&mut n, 0);
+        assert_eq!(pokes(&n), [2, 0, 2]);
+        n.pcs[1].awake = true;
+
+        // The master drives pc1: its own input is swallowed, so it pokes itself. pc1 is getting
+        // that input and is left alone; pc2 is poked.
         assert!(n.mouse(0, (1920, 540), (1918, 540)));
+        assert!(n.mouse(0, (970, 545), (960, 540)));
         assert_eq!(n.pcs[1].controller, Some(0));
         beat(&mut n, 0);
-        assert_eq!(pokes(&n), [2, 0, 3]);
-        // A PC that is being used by hand is not poked.
-        n.key(2, 0x41, true);
-        n.mouse(0, (1000, 540), (960, 540));
-        beat(&mut n, 0);
         assert_eq!(pokes(&n), [3, 0, 3]);
+        // The cursor is left on pc1 and the owner works by hand on pc2: pc1 gets no more input
+        // from the master, so it is poked like any idle PC. The master's mouse was used a moment
+        // ago, so it is only poked from the second beat on.
+        tap(&mut n, 2);
+        beat(&mut n, 2);
+        assert_eq!(n.pcs[1].controller, Some(0));
+        assert_eq!(pokes(&n), [3, 1, 3]);
+        tap(&mut n, 2);
+        beat(&mut n, 2);
+        assert_eq!(pokes(&n), [4, 2, 3]);
+        // Everybody stops: no more pokes, so the screen savers start as usual.
+        beat(&mut n, 0);
+        beat(&mut n, 1);
+        beat(&mut n, 2);
+        assert_eq!(pokes(&n), [4, 2, 3]);
     }
 
     #[test]
