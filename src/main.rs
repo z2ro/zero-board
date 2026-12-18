@@ -2,6 +2,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 mod config;
 mod core;
+mod layout;
 mod net;
 
 #[cfg(windows)] mod clip;
