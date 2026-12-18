@@ -5,6 +5,7 @@ mod core;
 mod net;
 
 #[cfg(windows)] mod clip;
+#[cfg(windows)] mod ui;
 #[cfg(windows)] mod win;
 
 #[cfg(windows)]

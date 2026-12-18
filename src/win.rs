@@ -1,5 +1,5 @@
 //! Windows side: input hooks, injection, tray icon and the command line.
-use crate::{clip, config, core::{Act, Core, Key, Pt, Rect}, net::{self, Node}};
+use crate::{clip, config, ui, core::{Act, Core, Key, Pt, Rect}, net::{self, Node}};
 use std::{
     env, fs, io::Write, mem::{size_of, zeroed}, os::windows::process::CommandExt, path::PathBuf, process::{Command, exit},
     ptr::{null, null_mut}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicI32, AtomicIsize, Ordering::Relaxed}}, time::Instant,
@@ -57,11 +57,18 @@ fn die(m: &str) -> ! { log(m); say(m); exit(1) }
 
 fn home() -> PathBuf { env::current_exe().unwrap_or_default().parent().map(Into::into).unwrap_or_default() }
 
-fn load() -> config::Config {
-    let p = home().join("zero-board.conf");
-    let text = fs::read_to_string(&p).unwrap_or_else(|e| die(&format!("{}: {e}\n\n{HELP}", p.display())));
+pub fn conf_path() -> PathBuf { home().join("zero-board.conf") }
+
+fn load() -> Result<config::Config, String> {
+    let text = fs::read_to_string(conf_path()).map_err(|_| "Ainda não configurado.".to_string())?;
     let forced = env::var("ZB_NAME").ok();
-    config::parse(&text, forced.as_deref(), config::route).unwrap_or_else(|e| die(&format!("{}: {e}", p.display())))
+    config::parse(&text, forced.as_deref(), config::route)
+}
+
+/// Starts a fresh copy (it waits for this one to quit) and quits.
+pub fn restart() -> ! {
+    let _ = Command::new(env::current_exe().unwrap_or_default()).arg("run").env("ZB_RESTART", "1").spawn();
+    exit(0)
 }
 
 pub fn main() {
@@ -79,7 +86,7 @@ pub fn main() {
             }
         }
         Some("install") => {
-            let c = load();
+            let c = load().unwrap_or_else(|e| die(&e));
             // Only the master listens, so only it needs a firewall rule.
             let port = if c.me == c.master { c.addrs[c.me].rsplit_once(':').unwrap().1.to_string() } else { String::new() };
             let peers: Vec<_> = c.addrs.iter().enumerate().filter(|p| p.0 != c.me).map(|p| p.1.rsplit_once(':').unwrap().0).collect();
@@ -147,11 +154,20 @@ fn admin(script: &str, port: &str, peers: &str, done: &str) {
 // ---------------------------------------------------------------- running
 
 fn run() {
-    let c = load();
     unsafe {
-        CreateMutexW(null(), 0, wide("zero-board").as_ptr());
-        if GetLastError() == ERROR_ALREADY_EXISTS { die("O zero-board já está rodando.") }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let restarting = env::var_os("ZB_RESTART").is_some();
+        for tries in 0.. {
+            let m = CreateMutexW(null(), 0, wide("zero-board").as_ptr());
+            if GetLastError() != ERROR_ALREADY_EXISTS { break }
+            CloseHandle(m);
+            if !restarting || tries == 50 { die("O zero-board já está rodando: o ícone fica perto do relógio.") }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    // Not configured yet, or the file is wrong: the settings window says why and fixes it.
+    let c = load().unwrap_or_else(|problem| { ui::show(None, problem); exit(0) });
+    unsafe {
         SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
         // Windows 11 slows down processes without a visible window; ask it not to.
         let full_speed = PROCESS_POWER_THROTTLING_STATE { Version: 1, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: 0 };
@@ -361,10 +377,17 @@ unsafe extern "system" fn on_window(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_TRAY if lp as u32 == WM_RBUTTONUP || lp as u32 == WM_LBUTTONUP => {
                 let menu = CreatePopupMenu();
                 for l in NODE.get().unwrap().core().status().1.lines() { AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, wide(l).as_ptr()); }
+                AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                AppendMenuW(menu, MF_STRING, 2, w!("Configurações..."));
                 AppendMenuW(menu, MF_STRING, 1, w!("Sair"));
                 SetForegroundWindow(h);
                 let (x, y) = cursor();
-                if TrackPopupMenu(menu, TPM_RETURNCMD, x, y, 0, h, null()) == 1 { PostQuitMessage(0) }
+                let pick = if lp as u32 == WM_LBUTTONUP { 2 } else { TrackPopupMenu(menu, TPM_RETURNCMD, x, y, 0, h, null()) };
+                match pick {
+                    1 => PostQuitMessage(0),
+                    2 => { let n = NODE.get().unwrap().clone(); std::thread::spawn(move || ui::show(Some(n), String::new())); }
+                    _ => {}
+                }
                 DestroyMenu(menu);
             }
             _ => return DefWindowProcW(h, m, wp, lp),

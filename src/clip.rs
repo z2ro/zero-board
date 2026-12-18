@@ -166,7 +166,7 @@ fn unpack(b: &[u8]) -> Option<(u32, Vec<u8>)> {
     }
 }
 
-unsafe fn put(format: u32, data: &[u8]) {
+pub unsafe fn put(format: u32, data: &[u8]) {
     unsafe {
         let g = GlobalAlloc(GMEM_MOVEABLE, data.len());
         let p = if g.is_null() { return } else { GlobalLock(g) as *mut u8 };
