@@ -8,7 +8,7 @@ use std::{
 use windows_sys::{
     Win32::{
         Foundation::*, Graphics::Gdi::*, System::{DataExchange::*, LibraryLoader::GetModuleHandleW},
-        UI::{HiDpi::*, Input::KeyboardAndMouse::{EnableWindow, ReleaseCapture, SetCapture, SetFocus}, WindowsAndMessaging::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::{EnableWindow, GetFocus, ReleaseCapture, SetCapture, SetFocus}, WindowsAndMessaging::*},
     },
     core::{PCWSTR, w},
 };
@@ -187,7 +187,8 @@ unsafe fn paint(h: HWND) {
                 let inner = RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 };
                 FrameRect(dc, &inner, GetSysColorBrush(COLOR_HIGHLIGHT));
             }
-            let role = match (*ip == me, *ip == master) {
+            let mine = config::addr(ip).zip(config::addr(&me)).is_some_and(|(a, b)| a.ip() == b.ip());
+            let role = match (mine, *ip == master) {
                 (true, true) => "este PC, principal",
                 (true, false) => "este PC",
                 (false, true) => "principal",
@@ -206,7 +207,7 @@ unsafe fn paint(h: HWND) {
 fn add_pc(h: HWND) {
     let ip = get(h, NEW_IP);
     if config::addr(&ip).is_none() { return say(h, &format!("'{ip}' não é um IP (ex.: 192.168.0.10)")) }
-    if ips().contains(&ip) { return say(h, "Esse IP já está na lista.") }
+    if ips().iter().any(|p| config::addr(p) == config::addr(&ip)) { return say(h, "Esse IP já está na lista.") }
     let at = { let mut pcs = PCS.lock().unwrap(); pcs.push(ip); pcs.len() - 1 };
     SEL.store(at, Relaxed);
     unsafe { SetWindowTextW(GetDlgItem(h, NEW_IP), w!("")) };
@@ -287,6 +288,8 @@ unsafe extern "system" fn on_window(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 match id {
                     MASTER if code == CBN_SELCHANGE => redraw(h),
                     ADD => add_pc(h),
+                    // Enter in the IP box adds it (IsDialogMessageW turns Enter into IDOK).
+                    1 if GetFocus() == GetDlgItem(h, NEW_IP) => add_pc(h),
                     LEFT => move_to(h, SEL.load(Relaxed).saturating_sub(1)),
                     RIGHT => move_to(h, SEL.load(Relaxed) + 1),
                     REMOVE => remove_pc(h),
