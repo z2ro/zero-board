@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.png" alt="Logo do zero-board" width="88" height="88">
+</p>
+
 <h1 align="center">zero-board</h1>
 
 <p align="center"><strong>Um mouse e um teclado para todos os seus PCs.</strong><br>Leve o cursor até a borda da tela e ele passa para o PC ao lado.</p>

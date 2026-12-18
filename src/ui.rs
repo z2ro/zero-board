@@ -58,7 +58,7 @@ pub fn show(node: Option<Arc<Node>>, problem: String) {
         c.lpszClassName = w!("zero-board-settings");
         c.hbrBackground = (COLOR_BTNFACE + 1) as usize as HBRUSH;
         c.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
-        c.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
+        c.hIcon = LoadIconW(module, 1 as PCWSTR); // the zero-board icon, from app.rc
         RegisterClassW(&c);
         let dpi = GetDpiForSystem();
         let px = |v: i32| v * dpi as i32 / 96;

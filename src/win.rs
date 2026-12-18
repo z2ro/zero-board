@@ -9,7 +9,7 @@ use windows_sys::{
         Foundation::*, Graphics::Gdi::*, System::{Console::*, LibraryLoader::GetModuleHandleW, Threading::*},
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     },
-    core::{BOOL, w},
+    core::{BOOL, PCWSTR, w},
 };
 
 static NODE: OnceLock<Arc<Node>> = OnceLock::new();
@@ -407,7 +407,9 @@ fn tray(op: u32) -> BOOL {
         d.hWnd = WINDOW.load(Relaxed) as HWND;
         d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         d.uCallbackMessage = WM_TRAY;
-        d.hIcon = LoadIconW(null_mut(), if ok { IDI_APPLICATION } else { IDI_WARNING });
+        // The zero-board icon (app.rc) at tray size; shared, so the refresh every 5 s loads nothing new.
+        let small = |m| LoadImageW(m, 1 as PCWSTR, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+        d.hIcon = if ok { small(GetModuleHandleW(null())) as HICON } else { LoadIconW(null_mut(), IDI_WARNING) };
         for (to, c) in d.szTip[..127].iter_mut().zip(format!("zero-board\n{status}").encode_utf16()) { *to = c }
         Shell_NotifyIconW(op, &d)
     }
