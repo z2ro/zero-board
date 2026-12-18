@@ -26,6 +26,7 @@ const ADD: i32 = 13;
 const LEFT: i32 = 14;
 const RIGHT: i32 = 15;
 const REMOVE: i32 = 16;
+const AWAKE: i32 = 17;
 
 /// Where the row of boxes is in the window, in pixels at 96 dpi.
 const ROW_X: i32 = 12;
@@ -62,7 +63,7 @@ pub fn show(node: Option<Arc<Node>>, problem: String) {
         let dpi = GetDpiForSystem();
         let px = |v: i32| v * dpi as i32 / 96;
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        let mut r = RECT { left: 0, top: 0, right: px(480), bottom: px(502) };
+        let mut r = RECT { left: 0, top: 0, right: px(480), bottom: px(528) };
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
         let (w_, h_) = (r.right - r.left, r.bottom - r.top);
         let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - w_) / 2, (GetSystemMetrics(SM_CYSCREEN) - h_) / 2);
@@ -95,7 +96,7 @@ unsafe fn build(h: HWND, dpi: u32) {
         };
         let label = |text: &str, y: i32| add(w!("STATIC"), text, 0, 0, 12, y, 456, 18);
         let text = fs::read_to_string(win::conf_path()).unwrap_or_default();
-        let [key, layout, master] = config::fields(&text);
+        let [key, layout, master, awake] = config::fields(&text);
         let me = config::my_ip().unwrap_or_default();
         *PCS.lock().unwrap() = layout.unwrap_or(me.clone()).split_whitespace().map(String::from).collect();
         *ME.lock().unwrap() = me.clone();
@@ -119,15 +120,18 @@ unsafe fn build(h: HWND, dpi: u32) {
         add(w!("BUTTON"), "Copiar chave", WS_TABSTOP, COPY_KEY, 12, 266, 120, 26);
         add(w!("BUTTON"), "Nova chave", WS_TABSTOP, NEW_KEY, 140, 266, 120, 26);
         let edges = add(w!("BUTTON"), "Passar o cursor pela borda da tela (Ctrl+Alt+F12)", WS_TABSTOP | BS_AUTOCHECKBOX as u32, EDGES, 12, 306, 456, 22);
-        let startup = add(w!("BUTTON"), "Iniciar com o Windows (pede administrador)", WS_TABSTOP | BS_AUTOCHECKBOX as u32, STARTUP, 12, 332, 456, 22);
-        add(w!("STATIC"), "", 0x10 /* SS_ETCHEDHORZ */, 0, 12, 364, 456, 2);
-        add(w!("STATIC"), "", 0, STATUS, 12, 374, 456, 76);
-        add(w!("BUTTON"), "Salvar e reiniciar", WS_TABSTOP | BS_DEFPUSHBUTTON as u32, SAVE, 318, 464, 150, 28);
+        // Saved in the file like the PCs and the key, so it only changes with "Salvar e reiniciar".
+        let keep_awake = add(w!("BUTTON"), "Não deixar o protetor de tela começar nos outros PCs", WS_TABSTOP | BS_AUTOCHECKBOX as u32, AWAKE, 12, 332, 456, 22);
+        let startup = add(w!("BUTTON"), "Iniciar com o Windows (pede administrador)", WS_TABSTOP | BS_AUTOCHECKBOX as u32, STARTUP, 12, 358, 456, 22);
+        add(w!("STATIC"), "", 0x10 /* SS_ETCHEDHORZ */, 0, 12, 390, 456, 2);
+        add(w!("STATIC"), "", 0, STATUS, 12, 400, 456, 76);
+        add(w!("BUTTON"), "Salvar e reiniciar", WS_TABSTOP | BS_DEFPUSHBUTTON as u32, SAVE, 318, 490, 150, 28);
 
         fill_master(h, master.as_deref());
         let node = NODE.lock().unwrap().clone();
         let check = |c: HWND, on: bool| { SendMessageW(c, BM_SETCHECK, on as usize, 0); };
         check(edges, node.as_ref().is_none_or(|n| n.core().edges));
+        check(keep_awake, awake.is_some_and(|a| a.eq_ignore_ascii_case("on")));
         if node.is_none() { EnableWindow(edges, 0); EnableWindow(startup, 0); }
         let installed = Command::new("schtasks").args(["/query", "/tn", "zero-board"]).creation_flags(0x0800_0000)
             .output().is_ok_and(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains("zero-board"));
@@ -257,7 +261,8 @@ fn say(h: HWND, m: &str) { unsafe { MessageBoxW(h, wide(m).as_ptr(), w!("zero-bo
 fn save(h: HWND) {
     let (list, key, master) = (ips(), get(h, KEY), get(h, MASTER));
     if list.len() < 2 { return say(h, "Ponha o IP de pelo menos dois PCs.") }
-    let text = config::text(&key, &list, &master);
+    let awake = unsafe { SendMessageW(GetDlgItem(h, AWAKE), BM_GETCHECK, 0, 0) } == 1;
+    let text = config::text(&key, &list, &master, awake);
     let forced = env::var("ZB_NAME").ok();
     if let Err(e) = config::parse(&text, forced.as_deref(), config::route) { return say(h, &e) }
     match fs::write(win::conf_path(), text.replace('\n', "\r\n")) {
