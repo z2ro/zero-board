@@ -32,6 +32,10 @@ Porta diferente: `192.168.0.11:25000`. Desligue o Mouse Without Borders antes: o
 
 Registro de conexão e erros: `%TEMP%\zero-board-IP.log`. As teclas digitadas nunca são registradas.
 
+Com **Não deixar o protetor de tela começar nos outros PCs** marcado, enquanto você usa um PC os outros não entram
+no protetor de tela. Parou de usar todos, eles voltam ao normal. Vem desmarcado, fica no `zero-board.conf` (`awake = on`)
+e precisa da mesma versão do zero-board em todos os PCs.
+
 ## Como se comporta quando a rede falha
 
 - Sinal de vida a cada 1 s; sem resposta por 4 s, a conexão é dada como morta e o cursor volta para o seu PC.
