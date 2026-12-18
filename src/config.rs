@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 pub const PORT: u16 = 15100;
 
 #[derive(Debug, PartialEq)]
-pub struct Config { pub key: [u8; 32], pub names: Vec<String>, pub addrs: Vec<String>, pub me: usize, pub master: usize }
+pub struct Config { pub key: [u8; 32], pub names: Vec<String>, pub addrs: Vec<String>, pub me: usize, pub master: usize, pub awake: bool }
 
 /// "192.168.0.10" or "192.168.0.10:15100".
 pub fn addr(s: &str) -> Option<SocketAddr> {
@@ -25,20 +25,21 @@ pub fn new_key() -> String {
     key.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub fn text(key: &str, ips: &[String], master: &str) -> String {
+pub fn text(key: &str, ips: &[String], master: &str, awake: bool) -> String {
     format!("# Use este mesmo arquivo em todos os PCs. A chave é uma senha: não compartilhe.\n\
         key = {key}\n\n# IP de cada PC, da esquerda para a direita. Reserve esses IPs no roteador.\n\
-        layout = {}\n\n# O PC principal, com o mouse e o teclado. Os outros se conectam nele.\nmaster = {master}\n", ips.join(" "))
+        layout = {}\n\n# O PC principal, com o mouse e o teclado. Os outros se conectam nele.\nmaster = {master}\n\n\
+        # on: enquanto um PC é usado, o protetor de tela não começa nos outros.\nawake = {}\n", ips.join(" "), if awake { "on" } else { "off" })
 }
 
 pub fn template(ips: &[String]) -> Result<String, String> {
     if let Some(bad) = ips.iter().find(|i| addr(i).is_none()) { return Err(format!("'{bad}' não é um IP (ex.: 192.168.0.10)")) }
-    Ok(text(&new_key(), ips, &ips[0]))
+    Ok(text(&new_key(), ips, &ips[0], false))
 }
 
-/// `key`, `layout` and `master` as written, for the settings window to show even a broken file.
-pub fn fields(text: &str) -> [Option<String>; 3] {
-    ["key", "layout", "master"].map(|k| text.lines().filter_map(|l| l.split_once('='))
+/// `key`, `layout`, `master` and `awake` as written, for the settings window to show even a broken file.
+pub fn fields(text: &str) -> [Option<String>; 4] {
+    ["key", "layout", "master", "awake"].map(|k| text.lines().filter_map(|l| l.split_once('='))
         .find(|(a, _)| a.trim().eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string()))
 }
 
@@ -54,7 +55,7 @@ pub fn parse(text: &str, me: Option<&str>, route: impl Fn(&SocketAddr) -> Option
         .filter(|l| !l.is_empty() && !l.starts_with('#'))
         .map(|l| l.split_once('=').map(|(k, v)| (k.trim(), v.trim())).ok_or(format!("linha sem '=': {l}")))
         .collect::<Result<_, _>>()?;
-    if let Some((k, _)) = pairs.iter().find(|p| !["key", "layout", "master"].contains(&p.0.to_lowercase().as_str())) {
+    if let Some((k, _)) = pairs.iter().find(|p| !["key", "layout", "master", "awake"].contains(&p.0.to_lowercase().as_str())) {
         return Err(format!("linha desconhecida: '{k}'"));
     }
     let get = |k: &str| pairs.iter().find(|p| p.0.eq_ignore_ascii_case(k)).map(|p| p.1);
@@ -75,12 +76,18 @@ pub fn parse(text: &str, me: Option<&str>, route: impl Fn(&SocketAddr) -> Option
             (0..addrs.len()).filter(|&i| from.contains(&addrs[i].ip())).collect()
         }
     };
+    // A file from before this line existed has no 'awake': the screen saver is left alone.
+    let awake = match get("awake").map(str::to_lowercase).as_deref() {
+        None | Some("off") => false,
+        Some("on") => true,
+        Some(v) => return Err(format!("'awake = {v}' precisa ser 'on' ou 'off'")),
+    };
     let me = match mine[..] {
         [i] => i,
         [] => return Err("nenhum IP do 'layout' é deste PC (veja o seu com: ipconfig)".into()),
         _ => return Err("mais de um IP do 'layout' é deste PC".into()),
     };
-    Ok(Config { key, names, addrs: addrs.iter().map(ToString::to_string).collect(), me, master })
+    Ok(Config { key, names, addrs: addrs.iter().map(ToString::to_string).collect(), me, master, awake })
 }
 
 #[test]
@@ -90,8 +97,13 @@ fn config() {
     let ip = |s: &str| s.parse::<IpAddr>().ok();
     let c = parse(&t, None, |to| if to.port() == 15100 { ip("192.168.0.11") } else { None }).unwrap();
     assert_eq!(c.master, 0);
-    assert_eq!(fields(&t)[1..], [Some("192.168.0.10 192.168.0.11:2000".into()), Some("192.168.0.10".into())]);
-    assert_eq!(parse(&text(&new_key(), &ips, &ips[1]), None, |_| None).unwrap_err(), "nenhum IP do 'layout' é deste PC (veja o seu com: ipconfig)");
+    assert_eq!(fields(&t)[1..], [Some("192.168.0.10 192.168.0.11:2000".into()), Some("192.168.0.10".into()), Some("off".into())]);
+    assert!(!c.awake && parse(&text(&new_key(), &ips, &ips[0], true), Some("192.168.0.10"), |_| None).unwrap().awake);
+    // A file written before 'awake' existed still loads, with it off; a wrong value is refused.
+    let old = t.lines().filter(|l| !l.contains("awake")).collect::<Vec<_>>().join("\n");
+    assert!(!parse(&old, Some("192.168.0.10"), |_| None).unwrap().awake);
+    assert!(parse(&t.replace("awake = off", "awake = maybe"), Some("192.168.0.10"), |_| None).is_err());
+    assert_eq!(parse(&text(&new_key(), &ips, &ips[1], false), None, |_| None).unwrap_err(), "nenhum IP do 'layout' é deste PC (veja o seu com: ipconfig)");
     assert!(parse(&t.replace("master = 192.168.0.10", "master = 1.2.3.4"), None, |_| None).is_err());
     assert_eq!((c.me, c.addrs), (1, vec!["192.168.0.10:15100".to_string(), "192.168.0.11:2000".into()]));
     assert_eq!(parse(&t, Some("192.168.0.10"), |_| None).unwrap().me, 0);
