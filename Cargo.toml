@@ -1,0 +1,24 @@
+[package]
+name = "ponte"
+version = "0.1.0"
+edition = "2024"
+description = "Mouse, keyboard and clipboard sharing between Windows PCs"
+
+[dependencies]
+getrandom = "0.3"
+snow = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Console", "Win32_System_DataExchange",
+  "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+wine-test = [] # never ship this
+
+[profile.release]
+panic = "abort"
+strip = true
+lto = true
