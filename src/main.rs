@@ -11,4 +11,4 @@ mod net;
 fn main() { win::main() }
 
 #[cfg(not(windows))]
-fn main() { eprintln!("ponte only runs on Windows; here it only builds for `cargo test`") }
+fn main() { eprintln!("zero-board only runs on Windows; here it only builds for `cargo test`") }

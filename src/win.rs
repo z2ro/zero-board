@@ -37,17 +37,17 @@ pub fn log(m: &str) {
 
 // ---------------------------------------------------------------- command line
 
-const HELP: &str = "ponte: um mouse e um teclado para vários PCs com Windows.\n\n\
-    ponte init IP1 IP2 ...   cria o ponte.conf (IPs da esquerda para a direita)\n\
-    ponte install            instala para iniciar com o Windows (pede administrador)\n\
-    ponte uninstall          remove\n\
-    ponte run                roda sem instalar\n\n\
+const HELP: &str = "zero-board: um mouse e um teclado para vários PCs com Windows.\n\n\
+    zero-board init IP1 IP2 ...   cria o zero-board.conf (IPs da esquerda para a direita)\n\
+    zero-board install            instala para iniciar com o Windows (pede administrador)\n\
+    zero-board uninstall          remove\n\
+    zero-board run                roda sem instalar\n\n\
     Ctrl+Alt+F1, F2...: vai direto para o PC 1, 2...\n\
     Ctrl+Alt+F12: liga/desliga a passagem pela borda da tela.";
 
 fn say(m: &str) {
     if unsafe { GetConsoleWindow() }.is_null() {
-        unsafe { MessageBoxW(null_mut(), wide(m).as_ptr(), w!("ponte"), MB_OK) };
+        unsafe { MessageBoxW(null_mut(), wide(m).as_ptr(), w!("zero-board"), MB_OK) };
     } else {
         println!("\n{m}");
     }
@@ -58,9 +58,9 @@ fn die(m: &str) -> ! { log(m); say(m); exit(1) }
 fn home() -> PathBuf { env::current_exe().unwrap_or_default().parent().map(Into::into).unwrap_or_default() }
 
 fn load() -> config::Config {
-    let p = home().join("ponte.conf");
+    let p = home().join("zero-board.conf");
     let text = fs::read_to_string(&p).unwrap_or_else(|e| die(&format!("{}: {e}\n\n{HELP}", p.display())));
-    let forced = env::var("PONTE_NAME").ok();
+    let forced = env::var("ZB_NAME").ok();
     config::parse(&text, forced.as_deref(), config::route).unwrap_or_else(|e| die(&format!("{}: {e}", p.display())))
 }
 
@@ -69,12 +69,12 @@ pub fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("init") if args.len() > 2 => {
-            let p = home().join("ponte.conf");
+            let p = home().join("zero-board.conf");
             let t = config::template(&args[1..]).unwrap_or_else(|e| die(&e));
             let r = fs::OpenOptions::new().write(true).create_new(true).open(&p)
                 .and_then(|mut f| f.write_all(t.replace('\n', "\r\n").as_bytes()));
             match r {
-                Ok(()) => say(&format!("Criado: {}\nCopie o ponte.exe e este arquivo para os outros PCs e rode 'ponte install' em cada um.", p.display())),
+                Ok(()) => say(&format!("Criado: {}\nCopie o zero-board.exe e este arquivo para os outros PCs e rode 'zero-board install' em cada um.", p.display())),
                 Err(e) => die(&format!("{}: {e}", p.display())),
             }
         }
@@ -95,34 +95,34 @@ pub fn main() {
 // battery, kill it after 3 days and run it at low priority.
 const INSTALL: &str = r#"
 $ErrorActionPreference = 'Stop'
-$dst = "$env:ProgramFiles\Ponte"
-Stop-ScheduledTask -TaskName Ponte -ErrorAction SilentlyContinue
-Get-Process ponte -ErrorAction SilentlyContinue | Where-Object Id -ne $env:PONTE_PID | Stop-Process -Force
+$dst = "$env:ProgramFiles\zero-board"
+Stop-ScheduledTask -TaskName zero-board -ErrorAction SilentlyContinue
+Get-Process zero-board -ErrorAction SilentlyContinue | Where-Object Id -ne $env:ZB_PID | Stop-Process -Force
 Start-Sleep 1
 $user = (Get-CimInstance Win32_ComputerSystem).UserName
 if (-not $user) { $user = "$env:USERDOMAIN\$env:USERNAME" }
-if ($env:PONTE_HOME -ne $dst) {
+if ($env:ZB_HOME -ne $dst) {
   New-Item -ItemType Directory -Force $dst | Out-Null
-  Copy-Item "$env:PONTE_HOME\ponte.conf" $dst -Force
-  Copy-Item $env:PONTE_EXE "$dst\ponte.exe" -Force
+  Copy-Item "$env:ZB_HOME\zero-board.conf" $dst -Force
+  Copy-Item $env:ZB_EXE "$dst\zero-board.exe" -Force
 }
-icacls "$dst\ponte.conf" /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' "${user}:R" | Out-Null
+icacls "$dst\zero-board.conf" /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' "${user}:R" | Out-Null
 if ($LASTEXITCODE) { throw 'icacls falhou' }
-Remove-NetFirewallRule -DisplayName Ponte -ErrorAction SilentlyContinue
-New-NetFirewallRule -DisplayName Ponte -Direction Inbound -Action Allow -Protocol TCP -LocalPort $env:PONTE_PORT -Program "$dst\ponte.exe" -RemoteAddress ($env:PONTE_PEERS -split ',') -Profile Any | Out-Null
+Remove-NetFirewallRule -DisplayName zero-board -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName zero-board -Direction Inbound -Action Allow -Protocol TCP -LocalPort $env:ZB_PORT -Program "$dst\zero-board.exe" -RemoteAddress ($env:ZB_PEERS -split ',') -Profile Any | Out-Null
 $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -Priority 4 -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
-Register-ScheduledTask -TaskName Ponte -Force -Action (New-ScheduledTaskAction -Execute "$dst\ponte.exe" -Argument run) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) -Principal (New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest) -Settings $set | Out-Null
-Start-ScheduledTask -TaskName Ponte
+Register-ScheduledTask -TaskName zero-board -Force -Action (New-ScheduledTaskAction -Execute "$dst\zero-board.exe" -Argument run) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) -Principal (New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest) -Settings $set | Out-Null
+Start-ScheduledTask -TaskName zero-board
 "#;
 
 const UNINSTALL: &str = r#"
 $ErrorActionPreference = 'SilentlyContinue'
-Stop-ScheduledTask -TaskName Ponte
-Unregister-ScheduledTask -TaskName Ponte -Confirm:$false
-Remove-NetFirewallRule -DisplayName Ponte
-Get-Process ponte | Where-Object Id -ne $env:PONTE_PID | Stop-Process -Force
+Stop-ScheduledTask -TaskName zero-board
+Unregister-ScheduledTask -TaskName zero-board -Confirm:$false
+Remove-NetFirewallRule -DisplayName zero-board
+Get-Process zero-board | Where-Object Id -ne $env:ZB_PID | Stop-Process -Force
 Start-Sleep 1
-Remove-Item "$env:ProgramFiles\Ponte" -Recurse -Force
+Remove-Item "$env:ProgramFiles\zero-board" -Recurse -Force
 exit 0
 "#;
 
@@ -135,7 +135,7 @@ fn admin(script: &str, port: &str, peers: &str, done: &str) {
         return;
     }
     let out = Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", script]).creation_flags(NO_WINDOW)
-        .env("PONTE_HOME", home()).env("PONTE_EXE", &exe).env("PONTE_PORT", port).env("PONTE_PEERS", peers).env("PONTE_PID", std::process::id().to_string()).output();
+        .env("ZB_HOME", home()).env("ZB_EXE", &exe).env("ZB_PORT", port).env("ZB_PEERS", peers).env("ZB_PID", std::process::id().to_string()).output();
     match out {
         Ok(o) if o.status.success() => say(done),
         Ok(o) => die(&String::from_utf8_lossy(&o.stderr)),
@@ -148,17 +148,17 @@ fn admin(script: &str, port: &str, peers: &str, done: &str) {
 fn run() {
     let c = load();
     unsafe {
-        CreateMutexW(null(), 0, wide("ponte").as_ptr());
-        if GetLastError() == ERROR_ALREADY_EXISTS { die("O ponte já está rodando.") }
+        CreateMutexW(null(), 0, wide("zero-board").as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS { die("O zero-board já está rodando.") }
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         SetPriorityClass(GetCurrentProcess(), HIGH_PRIORITY_CLASS);
         // Windows 11 slows down processes without a visible window; ask it not to.
         let full_speed = PROCESS_POWER_THROTTLING_STATE { Version: 1, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: 0 };
         SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &full_speed as *const _ as _, size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32);
     }
-    if let Ok(f) = fs::File::create(env::temp_dir().join(format!("ponte-{}.log", c.names[c.me].replace(':', "_")))) { let _ = LOG.set(Mutex::new(f)); }
+    if let Ok(f) = fs::File::create(env::temp_dir().join(format!("zero-board-{}.log", c.names[c.me].replace(':', "_")))) { let _ = LOG.set(Mutex::new(f)); }
     std::panic::set_hook(Box::new(|p| log(&format!("ERRO: {p}"))));
-    log(&format!("ponte {} em {}", env!("CARGO_PKG_VERSION"), c.names[c.me]));
+    log(&format!("zero-board {} em {}", env!("CARGO_PKG_VERSION"), c.names[c.me]));
 
     let mut core = Core::new(c.names, c.me);
     core.screens = screens();
@@ -329,11 +329,11 @@ fn windows() {
     unsafe {
         let module = GetModuleHandleW(null());
         let class = |name, proc| { let mut c: WNDCLASSW = zeroed(); c.lpfnWndProc = proc; c.hInstance = module; c.lpszClassName = name; RegisterClassW(&c); };
-        class(w!("ponte"), Some(on_window as _));
-        class(w!("ponte-cover"), Some(on_cover as _));
+        class(w!("zero-board"), Some(on_window as _));
+        class(w!("zero-board-cover"), Some(on_cover as _));
         let create = |ex, name, size| CreateWindowExW(ex, name, name, WS_POPUP, 0, 0, size, size, null_mut(), null_mut(), module, null());
-        WINDOW.store(create(WS_EX_TOOLWINDOW, w!("ponte"), 0) as isize, Relaxed);
-        let cover = create(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, w!("ponte-cover"), 64);
+        WINDOW.store(create(WS_EX_TOOLWINDOW, w!("zero-board"), 0) as isize, Relaxed);
+        let cover = create(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, w!("zero-board-cover"), 64);
         SetLayeredWindowAttributes(cover, 0, 1, LWA_ALPHA);
         COVER.store(cover as isize, Relaxed);
     }
@@ -380,7 +380,7 @@ fn tray(op: u32) -> BOOL {
         d.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         d.uCallbackMessage = WM_TRAY;
         d.hIcon = LoadIconW(null_mut(), if ok { IDI_APPLICATION } else { IDI_WARNING });
-        for (to, c) in d.szTip[..127].iter_mut().zip(format!("ponte\n{status}").encode_utf16()) { *to = c }
+        for (to, c) in d.szTip[..127].iter_mut().zip(format!("zero-board\n{status}").encode_utf16()) { *to = c }
         Shell_NotifyIconW(op, &d)
     }
 }

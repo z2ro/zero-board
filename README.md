@@ -1,4 +1,4 @@
-# ponte
+# zero-board
 
 Um mouse e um teclado para vários PCs com Windows. Leve o cursor até a borda da tela e ele passa para o PC ao lado.
 Compartilha também texto, imagens e arquivos copiados (até 100 MB).
@@ -6,15 +6,15 @@ Compartilha também texto, imagens e arquivos copiados (até 100 MB).
 ## Instalar
 
 1. Fixe o IP de cada PC (reserva de DHCP no roteador, ou IP estático no Windows). Veja o IP atual com `ipconfig`.
-2. No primeiro PC, em um terminal na pasta do `ponte.exe`, com os IPs da esquerda para a direita:
-   `.\ponte init 192.168.0.10 192.168.0.11`
-3. Copie `ponte.exe` e `ponte.conf` para o outro PC. O `ponte.conf` contém a chave: trate como senha.
-4. Em cada PC: `.\ponte install`. Cada PC se reconhece pelo próprio IP na lista.
+2. No primeiro PC, em um terminal na pasta do `zero-board.exe`, com os IPs da esquerda para a direita:
+   `.\zero-board init 192.168.0.10 192.168.0.11`
+3. Copie `zero-board.exe` e `zero-board.conf` para o outro PC. O `zero-board.conf` contém a chave: trate como senha.
+4. Em cada PC: `.\zero-board install`. Cada PC se reconhece pelo próprio IP na lista.
 
-Porta diferente: `192.168.0.11:25000`. Se um IP mudar, edite o `ponte.conf` nos dois PCs e rode `install` de novo.
+Porta diferente: `192.168.0.11:25000`. Se um IP mudar, edite o `zero-board.conf` nos dois PCs e rode `install` de novo.
 Desligue o Mouse Without Borders antes: os dois capturam o mesmo mouse.
 
-Teste sem instalar: `.\ponte run` (feche pelo ícone perto do relógio). Remover: `.\ponte uninstall`.
+Teste sem instalar: `.\zero-board run` (feche pelo ícone perto do relógio). Remover: `.\zero-board uninstall`.
 
 ## Usar
 
@@ -23,7 +23,7 @@ Teste sem instalar: `.\ponte run` (feche pelo ícone perto do relógio). Remover
 | Ctrl+Alt+F1, F2... | vai para o PC 1, 2... |
 | Ctrl+Alt+F12 | liga/desliga a passagem pela borda (para jogos) |
 
-Registro de conexão e erros: `%TEMP%\ponte-IP.log`. As teclas digitadas nunca são registradas.
+Registro de conexão e erros: `%TEMP%\zero-board-IP.log`. As teclas digitadas nunca são registradas.
 
 ## Como se comporta quando a rede falha
 

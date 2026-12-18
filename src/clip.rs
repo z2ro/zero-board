@@ -32,7 +32,7 @@ pub fn start(node: Arc<Node>) {
         let mut c: WNDCLASSW = zeroed();
         c.lpfnWndProc = Some(on_window);
         c.hInstance = GetModuleHandleW(null());
-        c.lpszClassName = w!("ponte-clip");
+        c.lpszClassName = w!("zero-board-clip");
         RegisterClassW(&c);
         let h = CreateWindowExW(0, c.lpszClassName, null(), 0, 0, 0, 0, 0, HWND_MESSAGE, null_mut(), c.hInstance, null());
         WINDOW.store(h as isize, Relaxed);
@@ -121,7 +121,7 @@ fn load_files(c: Copied) -> Option<Vec<u8>> {
     (out.len() > 1 && out.len() <= MAX_CLIP + (1 << 20)).then_some(out)
 }
 
-fn inbox_dir() -> PathBuf { env::temp_dir().join("ponte-arquivos") }
+fn inbox_dir() -> PathBuf { env::temp_dir().join("zero-board-arquivos") }
 
 /// Plain file names only: no folders, streams (`a:b`) or device names (`CON`).
 fn safe(name: &str) -> bool {

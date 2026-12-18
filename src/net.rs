@@ -120,20 +120,20 @@ fn handshake(node: &Node, mut s: TcpStream, dial: Option<(usize, usize)>) -> io:
     s.set_read_timeout(Some(DEAD_AFTER))?;
     s.set_write_timeout(Some(DEAD_AFTER))?;
     let (me, names) = { let c = node.core(); (c.me, c.names.clone()) };
-    let b = snow::Builder::new(NOISE.parse().unwrap()).prologue(b"ponte/1").map_err(bad)?.psk(0, &node.key).map_err(bad)?;
+    let b = snow::Builder::new(NOISE.parse().unwrap()).prologue(b"zero-board/1").map_err(bad)?.psk(0, &node.key).map_err(bad)?;
     let mut buf = vec![0; 65535];
     let hello = |kind: usize| [&[kind as u8], names[me].as_bytes()].concat();
     let parse = |b: &[u8]| -> Option<(usize, usize)> {
         let (&kind, name) = b.split_first()?;
         Some((names.iter().position(|n| n.as_bytes() == name)?, kind as usize)).filter(|p| p.1 <= BULK)
     };
-    let wrong_key = |_| bad("chave diferente: o ponte.conf precisa ser o mesmo nos dois PCs");
-    let unknown = || bad("o outro PC não está no mesmo lugar do layout: use o mesmo ponte.conf");
+    let wrong_key = |_| bad("chave diferente: o zero-board.conf precisa ser o mesmo nos dois PCs");
+    let unknown = || bad("o outro PC não está no mesmo lugar do layout: use o mesmo zero-board.conf");
     if let Some((peer, kind)) = dial {
         let mut h = b.build_initiator().map_err(bad)?;
         let n = h.write_message(&hello(kind), &mut buf).map_err(bad)?;
         write_frame(&mut s, &buf[..n])?;
-        let f = read_frame(&mut s).map_err(|e| bad(format!("o outro PC recusou (ponte.conf diferente?): {e}")))?;
+        let f = read_frame(&mut s).map_err(|e| bad(format!("o outro PC recusou (zero-board.conf diferente?): {e}")))?;
         let n = h.read_message(&f, &mut buf).map_err(wrong_key)?;
         if parse(&buf[..n]) != Some((peer, kind)) { return Err(unknown()) }
         Ok(Link { s, cipher: Arc::new(h.into_stateless_transport_mode().map_err(bad)?), peer, kind, read: 0 })
@@ -161,7 +161,7 @@ impl Link {
             let (more, data) = plain[..n].split_first().ok_or_else(|| bad("quadro vazio"))?;
             msg.extend_from_slice(data);
             if msg.len() > if self.kind == BULK { MAX_CLIP + (1 << 20) } else { 64 } { return Err(bad("mensagem grande demais")) }
-            if *more == 0 { return Msg::decode(&msg).ok_or_else(|| bad("mensagem inválida: versões diferentes do ponte?")) }
+            if *more == 0 { return Msg::decode(&msg).ok_or_else(|| bad("mensagem inválida: versões diferentes do zero-board?")) }
         }
     }
 }

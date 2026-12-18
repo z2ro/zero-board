@@ -1,5 +1,5 @@
 [package]
-name = "ponte"
+name = "zero-board"
 version = "0.1.0"
 edition = "2024"
 description = "Mouse, keyboard and clipboard sharing between Windows PCs"
