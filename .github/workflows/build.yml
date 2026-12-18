@@ -1,5 +1,5 @@
-# Builds zero-board on Windows. Every push to main publishes the .exe as a GitHub Release;
-# a pull request only keeps it as a download in the run's Artifacts.
+# Builds zero-board on Windows. Every push to main publishes the .exe as the next release
+# (v0.1, v0.2, ... titled v0.N-alpha); a pull request only keeps it in the run's Artifacts.
 name: build
 on:
   push:
@@ -22,6 +22,11 @@ jobs:
           path: target/release/zero-board.exe
       - name: Publish release
         if: github.ref == 'refs/heads/main'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "build-${{ github.run_number }}" target/release/zero-board.exe --target "${{ github.sha }}" --title "zero-board build ${{ github.run_number }}" --notes "Commit ${{ github.sha }}" --latest
+          GH_REPO: ${{ github.repository }}
+        run: |
+          last=$(gh release list --limit 100 --json tagName --jq '[.[].tagName | select(test("^v0\\.[0-9]+$")) | ltrimstr("v0.") | tonumber] | max // 0')
+          tag="v0.$((last + 1))"
+          gh release create "$tag" target/release/zero-board.exe --target "$GITHUB_SHA" --title "$tag-alpha" --notes "" --latest
