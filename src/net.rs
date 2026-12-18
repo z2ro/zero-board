@@ -1,7 +1,7 @@
 //! Encrypted links. The master listens and every other PC dials it, with two TCP connections
 //! (input, clipboard) so that a big clipboard never delays the mouse. Clients never talk to each
 //! other: the master routes the cursor between them and passes the clipboard on.
-use crate::core::{Act, BULK, Core, INPUT, Msg, Pt};
+use crate::core::{Act, BEAT, BULK, Core, INPUT, Msg, Pt};
 use std::{
     io::{self, Read, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
@@ -35,6 +35,14 @@ fn bad(m: impl ToString) -> io::Error { io::Error::other(m.to_string()) }
 
 pub fn start(node: Arc<Node>) {
     let (me, master) = { let c = node.core(); (c.me, c.master) };
+    {
+        let node = node.clone();
+        thread::spawn(move || loop {
+            thread::sleep(BEAT);
+            let acts = node.core().beat();
+            (node.apply)(acts);
+        });
+    }
     if me == master {
         thread::spawn(move || listen(node));
         return;

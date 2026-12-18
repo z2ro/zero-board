@@ -179,6 +179,7 @@ fn run() {
 
     let mut core = Core::new(c.names, c.me);
     core.master = c.master;
+    core.awake = c.awake;
     core.screens = screens();
     let node = Arc::new(Node {
         core: Mutex::new(core), key: c.key, addrs: c.addrs,
@@ -287,6 +288,8 @@ fn apply(acts: Vec<Act>) {
                 send_mouse(n(p.0, b.l, b.r), n(p.1, b.t, b.b), 0, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK);
             }
             Act::Wheel { horizontal, delta } => send_mouse(0, 0, delta, if horizontal { MOUSEEVENTF_HWHEEL } else { MOUSEEVENTF_WHEEL }),
+            // One pixel there and back: input for Windows' idle timer, nothing for the user.
+            Act::Poke => { send_mouse(1, 0, 0, MOUSEEVENTF_MOVE); send_mouse(-1, 0, 0, MOUSEEVENTF_MOVE); }
             Act::Key(k) => {
                 let pick = |down, up| if k.down { down } else { up };
                 match k.vk {
