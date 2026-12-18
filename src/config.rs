@@ -1,0 +1,76 @@
+//! zero-board.conf: the same file on every PC. PCs are IPv4 addresses, left to right.
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
+
+pub const PORT: u16 = 24900;
+
+#[derive(Debug, PartialEq)]
+pub struct Config { pub key: [u8; 32], pub names: Vec<String>, pub addrs: Vec<String>, pub me: usize }
+
+/// "192.168.0.10" or "192.168.0.10:24900".
+pub fn addr(s: &str) -> Option<SocketAddr> {
+    s.parse::<SocketAddrV4>().ok().or_else(|| Some(SocketAddrV4::new(s.parse::<Ipv4Addr>().ok()?, PORT))).map(Into::into)
+}
+
+/// The IP this PC would send from to reach `to`. A UDP "connect" only asks the routing table.
+pub fn route(to: &SocketAddr) -> Option<IpAddr> {
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect(to).ok()?;
+    Some(s.local_addr().ok()?.ip())
+}
+
+pub fn template(ips: &[String]) -> Result<String, String> {
+    if let Some(bad) = ips.iter().find(|i| addr(i).is_none()) { return Err(format!("'{bad}' não é um IP (ex.: 192.168.0.10)")) }
+    let mut key = [0; 32];
+    getrandom::fill(&mut key).map_err(|e| e.to_string())?;
+    let key: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!("# Use este mesmo arquivo em todos os PCs. A chave é uma senha: não compartilhe.\n\
+        key = {key}\n\n# IP de cada PC, da esquerda para a direita. Reserve esses IPs no roteador.\n\
+        layout = {}\n", ips.join(" ")))
+}
+
+/// `me` forces which entry is this PC; otherwise it is the entry whose IP this PC uses to reach
+/// the others.
+pub fn parse(text: &str, me: Option<&str>, route: impl Fn(&SocketAddr) -> Option<IpAddr>) -> Result<Config, String> {
+    let pairs: Vec<(&str, &str)> = text.trim_start_matches('\u{feff}').lines().map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(|l| l.split_once('=').map(|(k, v)| (k.trim(), v.trim())).ok_or(format!("linha sem '=': {l}")))
+        .collect::<Result<_, _>>()?;
+    if let Some((k, _)) = pairs.iter().find(|p| !["key", "layout"].contains(&p.0.to_lowercase().as_str())) {
+        return Err(format!("linha desconhecida: '{k}'"));
+    }
+    let get = |k: &str| pairs.iter().find(|p| p.0.eq_ignore_ascii_case(k)).map(|p| p.1);
+    let hex = get("key").ok_or("falta a linha 'key'")?;
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("'key' precisa ter 64 dígitos hexadecimais".into()) }
+    let mut key = [0; 32];
+    for (i, b) in key.iter_mut().enumerate() { *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap() }
+    let names: Vec<String> = get("layout").ok_or("falta a linha 'layout'")?.split_whitespace().map(String::from).collect();
+    if names.len() < 2 { return Err("'layout' precisa de pelo menos dois IPs".into()) }
+    let addrs: Vec<SocketAddr> = names.iter().map(|n| addr(n).ok_or(format!("'{n}' não é um IP"))).collect::<Result<_, _>>()?;
+    let mine: Vec<usize> = match me {
+        Some(m) => names.iter().position(|n| n == m).into_iter().collect(),
+        None => {
+            let mut from: Vec<IpAddr> = addrs.iter().filter_map(&route).collect();
+            from.dedup();
+            (0..addrs.len()).filter(|&i| from.contains(&addrs[i].ip())).collect()
+        }
+    };
+    let me = match mine[..] {
+        [i] => i,
+        [] => return Err("nenhum IP do 'layout' é deste PC (veja o seu com: ipconfig)".into()),
+        _ => return Err("mais de um IP do 'layout' é deste PC".into()),
+    };
+    Ok(Config { key, names, addrs: addrs.iter().map(ToString::to_string).collect(), me })
+}
+
+#[test]
+fn config() {
+    let ips = ["192.168.0.10".to_string(), "192.168.0.11:2000".into()];
+    let t = template(&ips).unwrap();
+    let ip = |s: &str| s.parse::<IpAddr>().ok();
+    let c = parse(&t, None, |to| if to.port() == 24900 { ip("192.168.0.11") } else { None }).unwrap();
+    assert_eq!((c.me, c.addrs), (1, vec!["192.168.0.10:24900".to_string(), "192.168.0.11:2000".into()]));
+    assert_eq!(parse(&t, Some("192.168.0.10"), |_| None).unwrap().me, 0);
+    assert!(parse(&t, None, |_| ip("192.168.0.99")).is_err());
+    assert!(template(&["pc-a".into()]).is_err() && parse(&(t + "x = 1"), None, |_| None).is_err());
+    assert_eq!(route(&addr("127.0.0.1").unwrap()), ip("127.0.0.1"));
+}
