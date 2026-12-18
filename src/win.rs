@@ -38,11 +38,11 @@ pub fn log(m: &str) {
 // ---------------------------------------------------------------- command line
 
 const HELP: &str = "zero-board: um mouse e um teclado para vários PCs com Windows.\n\n\
-    zero-board init IP1 IP2 ...   cria o zero-board.conf (IPs da esquerda para a direita)\n\
+    zero-board init IP1 IP2 ...   cria o zero-board.conf (IPs da esquerda para a direita;\n                             o primeiro é o principal)\n\
     zero-board install            instala para iniciar com o Windows (pede administrador)\n\
     zero-board uninstall          remove\n\
     zero-board run                roda sem instalar\n\n\
-    Ctrl+Alt+F1, F2...: vai direto para o PC 1, 2...\n\
+    No PC principal, Ctrl+Alt+F1, F2...: vai direto para o PC 1, 2...\n\
     Ctrl+Alt+F12: liga/desliga a passagem pela borda da tela.";
 
 fn say(m: &str) {
@@ -80,7 +80,8 @@ pub fn main() {
         }
         Some("install") => {
             let c = load();
-            let port = c.addrs[c.me].rsplit_once(':').unwrap().1.to_string();
+            // Only the master listens, so only it needs a firewall rule.
+            let port = if c.me == c.master { c.addrs[c.me].rsplit_once(':').unwrap().1.to_string() } else { String::new() };
             let peers: Vec<_> = c.addrs.iter().enumerate().filter(|p| p.0 != c.me).map(|p| p.1.rsplit_once(':').unwrap().0).collect();
             admin(INSTALL, &port, &peers.join(","), "Instalado e rodando. O ícone fica na bandeja, perto do relógio.");
         }
@@ -109,7 +110,7 @@ if ($env:ZB_HOME -ne $dst) {
 icacls "$dst\zero-board.conf" /inheritance:r /grant:r '*S-1-5-32-544:F' '*S-1-5-18:F' "${user}:R" | Out-Null
 if ($LASTEXITCODE) { throw 'icacls falhou' }
 Remove-NetFirewallRule -DisplayName zero-board -ErrorAction SilentlyContinue
-New-NetFirewallRule -DisplayName zero-board -Direction Inbound -Action Allow -Protocol TCP -LocalPort $env:ZB_PORT -Program "$dst\zero-board.exe" -RemoteAddress ($env:ZB_PEERS -split ',') -Profile Any | Out-Null
+if ($env:ZB_PORT) { New-NetFirewallRule -DisplayName zero-board -Direction Inbound -Action Allow -Protocol TCP -LocalPort $env:ZB_PORT -Program "$dst\zero-board.exe" -RemoteAddress ($env:ZB_PEERS -split ',') -Profile Any | Out-Null }
 $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -Priority 4 -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName zero-board -Force -Action (New-ScheduledTaskAction -Execute "$dst\zero-board.exe" -Argument run) -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $user) -Principal (New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest) -Settings $set | Out-Null
 Start-ScheduledTask -TaskName zero-board
@@ -161,6 +162,7 @@ fn run() {
     log(&format!("zero-board {} em {}", env!("CARGO_PKG_VERSION"), c.names[c.me]));
 
     let mut core = Core::new(c.names, c.me);
+    core.master = c.master;
     core.screens = screens();
     let node = Arc::new(Node {
         core: Mutex::new(core), key: c.key, addrs: c.addrs,

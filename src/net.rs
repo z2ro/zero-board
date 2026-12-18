@@ -1,5 +1,6 @@
-//! Encrypted links. Each pair of PCs keeps two TCP connections (input, clipboard), so a big
-//! clipboard never delays the mouse. The PC further left in `layout` dials, the other listens.
+//! Encrypted links. The master listens and every other PC dials it, with two TCP connections
+//! (input, clipboard) so that a big clipboard never delays the mouse. Clients never talk to each
+//! other: the master routes the cursor between them and passes the clipboard on.
 use crate::core::{Act, BULK, Core, INPUT, Msg, Pt};
 use std::{
     io::{self, Read, Write},
@@ -33,16 +34,14 @@ impl Node {
 fn bad(m: impl ToString) -> io::Error { io::Error::other(m.to_string()) }
 
 pub fn start(node: Arc<Node>) {
-    let (me, n) = { let c = node.core(); (c.me, c.names.len()) };
-    if me > 0 {
-        let node = node.clone();
+    let (me, master) = { let c = node.core(); (c.me, c.master) };
+    if me == master {
         thread::spawn(move || listen(node));
+        return;
     }
-    for peer in me + 1..n {
-        for kind in [INPUT, BULK] {
-            let node = node.clone();
-            thread::spawn(move || dial(node, peer, kind));
-        }
+    for kind in [INPUT, BULK] {
+        let node = node.clone();
+        thread::spawn(move || dial(node, master, kind));
     }
 }
 
@@ -66,7 +65,7 @@ fn dial(node: Arc<Node>, peer: usize, kind: usize) {
 
 fn connect(addr: &str) -> io::Result<TcpStream> {
     let a: SocketAddr = addr.parse().map_err(bad)?;
-    TcpStream::connect_timeout(&a, Duration::from_secs(2)).map_err(|e| bad(format!("{a}: {e}")))
+    TcpStream::connect_timeout(&a, Duration::from_secs(2))
 }
 
 fn listen(node: Arc<Node>) {
@@ -141,7 +140,7 @@ fn handshake(node: &Node, mut s: TcpStream, dial: Option<(usize, usize)>) -> io:
         let mut h = b.build_responder().map_err(bad)?;
         let f = read_frame(&mut s)?;
         let n = h.read_message(&f, &mut buf).map_err(wrong_key)?;
-        let (peer, kind) = parse(&buf[..n]).filter(|p| p.0 < me).ok_or_else(unknown)?;
+        let (peer, kind) = parse(&buf[..n]).filter(|p| p.0 != me).ok_or_else(unknown)?;
         let n = h.write_message(&hello(kind), &mut buf).map_err(bad)?;
         write_frame(&mut s, &buf[..n])?;
         let mut l = Link { s, cipher: Arc::new(h.into_stateless_transport_mode().map_err(bad)?), peer, kind, read: 0 };
@@ -182,7 +181,10 @@ fn run(node: &Node, mut l: Link) -> io::Result<()> {
     });
     let err = loop {
         match l.recv() {
-            Ok(Msg::Clip(b)) if l.kind == BULK => (node.clip)(b),
+            Ok(Msg::Clip(b)) if l.kind == BULK => {
+                node.core().send_clip(&b, Some(l.peer));
+                (node.clip)(b);
+            }
             Ok(m) if l.kind == INPUT && m != Msg::Ping => {
                 let at = (node.cursor)();
                 let acts = node.core().recv(l.peer, m, at, Instant::now());
@@ -250,7 +252,7 @@ mod tests {
         let port = if me == 0 { dial_port } else { listen_port };
         let (a, c, l): (Mutex<Sender<_>>, Mutex<Sender<_>>, Mutex<Sender<_>>) = (a.into(), c.into(), l.into());
         let n = Arc::new(Node {
-            core: Mutex::new(Core::new(vec!["a".into(), "b".into()], me)),
+            core: Mutex::new({ let mut c = Core::new(vec!["a".into(), "b".into()], me); c.master = 1; c }),
             key: [key; 32],
             addrs: vec!["127.0.0.1:1".into(), format!("127.0.0.1:{port}")],
             cursor: Box::new(|| (0, 0)),
@@ -332,9 +334,9 @@ mod tests {
         wait("reconnect after freeze", Duration::from_secs(10), up);
 
         // A large clipboard arrives intact while input keeps flowing on its own connection.
-        wait("clipboard link", s5, || { a.core().send_clip(b"x"); b_clip.try_recv().is_ok() });
+        wait("clipboard link", s5, || { a.core().send_clip(b"x", None); b_clip.try_recv().is_ok() });
         let big: Vec<u8> = (0..30_000_000u32).map(|i| (i % 251) as u8).collect();
-        a.core().send_clip(&big);
+        a.core().send_clip(&big, None);
         wait("big clipboard", Duration::from_secs(60), || b_clip.try_recv().is_ok_and(|c| c == big));
     }
 
@@ -343,13 +345,42 @@ mod tests {
         let port = free_port();
         let (b, _, _, _) = node(1, 1, port, port);
         let (a, _, _, log) = node(0, 2, port, port);
-        assert!(log.recv_timeout(Duration::from_secs(8)).unwrap().contains("recusou"));
+        // The first attempt may come before the listener is up ("connection refused").
+        wait("wrong key reported", Duration::from_secs(8), || log.try_iter().any(|m| m.contains("recusou")));
         for junk in [&[0u8; 2][..], &[255; 4000], b"\x05\x00hello"] {
             let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
             let _ = s.write_all(junk);
         }
         thread::sleep(Duration::from_millis(500));
         assert!(!a.core().status().0 && !b.core().status().0);
+    }
+
+    #[test]
+    fn master_passes_clipboard_between_clients() {
+        let port = free_port();
+        let names: Vec<String> = ["x", "m", "y"].map(String::from).into();
+        let pcs: Vec<_> = (0..3).map(|me| {
+            let (c, rc) = channel();
+            let c = Mutex::new(c);
+            let n = Arc::new(Node {
+                core: Mutex::new({ let mut c = Core::new(names.clone(), me); c.master = 1; c }),
+                key: [9; 32],
+                addrs: vec!["127.0.0.1:1".into(), format!("127.0.0.1:{port}"), "127.0.0.1:1".into()],
+                cursor: Box::new(|| (0, 0)), apply: Box::new(|_| {}), log: Box::new(|_| {}),
+                clip: Box::new(move |b| { let _ = c.lock().unwrap().send(b); }),
+            });
+            start(n.clone());
+            (n, rc)
+        }).collect();
+        wait("all linked", Duration::from_secs(5), || pcs.iter().all(|p| p.0.core().status().0));
+        assert_eq!(pcs[0].0.core().status().1, "m: conectado");
+        // The clipboard links may come up a moment after the input links: send until it lands.
+        wait("relayed clipboard", Duration::from_secs(5), || {
+            pcs[0].0.core().send_clip(b"hi", None);
+            thread::sleep(Duration::from_millis(50));
+            [1, 2].iter().all(|&i| pcs[i].1.try_iter().count() > 0)
+        });
+        assert!(pcs[0].1.try_recv().is_err());
     }
 
     #[test]

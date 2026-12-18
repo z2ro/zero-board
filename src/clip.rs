@@ -46,7 +46,7 @@ unsafe extern "system" fn on_window(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
     unsafe {
         match m {
             WM_CLIPBOARDUPDATE if GetClipboardOwner() != h => {
-                if let Some(b) = with_clipboard(h, || read()).flatten().and_then(load_files) { NODE.get().unwrap().core().send_clip(&b) }
+                if let Some(b) = with_clipboard(h, || read()).flatten().and_then(load_files) { NODE.get().unwrap().core().send_clip(&b, None) }
                 0
             }
             WM_APP => {

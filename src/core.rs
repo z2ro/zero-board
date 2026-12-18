@@ -97,6 +97,8 @@ const VK_F1: u16 = 0x70;
 pub struct Core {
     pub names: Vec<String>,
     pub me: usize,
+    /// The PC that every other one connects to. Only its links exist.
+    pub master: usize,
     pub edges: bool,
     pub screens: Vec<Rect>,
     links: [Vec<Option<(u64, Sender<Msg>)>>; 2],
@@ -121,7 +123,7 @@ impl Core {
         let none = || names.iter().map(|_| None).collect::<Vec<_>>();
         Core {
             links: [none(), none()],
-            names, me, edges: true, screens: vec![], generation: 0, cur: me,
+            names, me, master: 0, edges: true, screens: vec![], generation: 0, cur: me,
             held: HashMap::new(), controller: None, injected: HashMap::new(), pos: (0, 0), last_move: None,
         }
     }
@@ -162,12 +164,15 @@ impl Core {
         if let Some(Some((_, tx))) = self.links[INPUT].get(to) { let _ = tx.send(m); }
     }
 
-    pub fn send_clip(&self, data: &[u8]) {
-        for (_, tx) in self.links[BULK].iter().flatten() { let _ = tx.send(Msg::Clip(data.to_vec())); }
+    /// To every clipboard link but `from`: the master passes a client's copy on to the others.
+    pub fn send_clip(&self, data: &[u8], from: Option<usize>) {
+        for (i, l) in self.links[BULK].iter().enumerate() {
+            if let (Some((_, tx)), false) = (l, from == Some(i)) { let _ = tx.send(Msg::Clip(data.to_vec())); }
+        }
     }
 
     pub fn status(&self) -> (bool, String) {
-        let peers = (0..self.names.len()).filter(|&i| i != self.me);
+        let peers = (0..self.names.len()).filter(|&i| i != self.me && (self.me == self.master || i == self.master));
         let s = peers.clone().map(|i| format!("{}: {}", self.names[i], if self.linked(i) { "conectado" } else { "sem conexão" }));
         (peers.clone().all(|i| self.linked(i)), s.collect::<Vec<_>>().join("\n"))
     }
