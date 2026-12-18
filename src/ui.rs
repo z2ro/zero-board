@@ -1,18 +1,19 @@
 //! Settings window: the PCs, the master and the key. Saving writes zero-board.conf and restarts.
-use crate::{clip, config, net::Node, win::{self, wide}};
+//! The PCs are a row of boxes painted on the window itself; dragging a box changes its position.
+use crate::{clip, config, layout, net::Node, win::{self, wide}};
 use std::{
     env, fs, mem::{size_of, zeroed}, os::windows::process::CommandExt, process::Command, ptr::{null, null_mut},
-    sync::{Arc, Mutex, atomic::{AtomicIsize, Ordering::Relaxed}},
+    sync::{Arc, Mutex, atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering::Relaxed}},
 };
 use windows_sys::{
     Win32::{
         Foundation::*, Graphics::Gdi::*, System::{DataExchange::*, LibraryLoader::GetModuleHandleW},
-        UI::{HiDpi::*, Input::KeyboardAndMouse::{EnableWindow, SetFocus}, WindowsAndMessaging::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::{EnableWindow, ReleaseCapture, SetCapture, SetFocus}, WindowsAndMessaging::*},
     },
     core::{PCWSTR, w},
 };
 
-const IPS: i32 = 2;
+const NEW_IP: i32 = 2;
 const MASTER: i32 = 4;
 const KEY: i32 = 6;
 const NEW_KEY: i32 = 7;
@@ -21,10 +22,26 @@ const EDGES: i32 = 9;
 const STARTUP: i32 = 10;
 const STATUS: i32 = 11;
 const SAVE: i32 = 12;
+const ADD: i32 = 13;
+const LEFT: i32 = 14;
+const RIGHT: i32 = 15;
+const REMOVE: i32 = 16;
+
+/// Where the row of boxes is in the window, in pixels at 96 dpi.
+const ROW_X: i32 = 12;
+const ROW_Y: i32 = 34;
+const ROW_W: i32 = 456;
 
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static NODE: Mutex<Option<Arc<Node>>> = Mutex::new(None);
 static PROBLEM: Mutex<String> = Mutex::new(String::new());
+/// The PCs from left to right, the IP of this one, and the box that is selected or being dragged.
+static PCS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static ME: Mutex<String> = Mutex::new(String::new());
+static SEL: AtomicUsize = AtomicUsize::new(0);
+static DRAG: AtomicBool = AtomicBool::new(false);
+static DPI: AtomicU32 = AtomicU32::new(96);
+static FONT: AtomicIsize = AtomicIsize::new(0);
 
 /// Opens the window, or brings it forward if it is open. Returns when it is closed.
 pub fn show(node: Option<Arc<Node>>, problem: String) {
@@ -45,7 +62,7 @@ pub fn show(node: Option<Arc<Node>>, problem: String) {
         let dpi = GetDpiForSystem();
         let px = |v: i32| v * dpi as i32 / 96;
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        let mut r = RECT { left: 0, top: 0, right: px(480), bottom: px(430) };
+        let mut r = RECT { left: 0, top: 0, right: px(480), bottom: px(502) };
         AdjustWindowRectExForDpi(&mut r, style, 0, 0, dpi);
         let (w_, h_) = (r.right - r.left, r.bottom - r.top);
         let (x, y) = ((GetSystemMetrics(SM_CXSCREEN) - w_) / 2, (GetSystemMetrics(SM_CYSCREEN) - h_) / 2);
@@ -80,22 +97,32 @@ unsafe fn build(h: HWND, dpi: u32) {
         let text = fs::read_to_string(win::conf_path()).unwrap_or_default();
         let [key, layout, master] = config::fields(&text);
         let me = config::my_ip().unwrap_or_default();
-        let layout = layout.unwrap_or(me.clone());
+        *PCS.lock().unwrap() = layout.unwrap_or(me.clone()).split_whitespace().map(String::from).collect();
+        *ME.lock().unwrap() = me.clone();
+        SEL.store(0, Relaxed);
+        DRAG.store(false, Relaxed);
+        DPI.store(dpi, Relaxed);
+        FONT.store(font as isize, Relaxed);
 
-        label("PCs: o IP de cada um, da esquerda para a direita, separados por espaço", 12);
-        add(w!("EDIT"), &layout, WS_TABSTOP | ES_AUTOHSCROLL as u32, IPS, 12, 32, 456, 24);
-        label(&format!("O IP deste PC é {}. A lista é a mesma em todos os PCs.", if me.is_empty() { "?" } else { &me }), 58);
-        label("PC principal (o que tem o mouse e o teclado)", 88);
-        add(w!("COMBOBOX"), "", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32, MASTER, 12, 108, 220, 200);
-        label("Chave: a mesma em todos os PCs. Trate como senha.", 142);
-        add(w!("EDIT"), &key.unwrap_or_else(config::new_key), WS_TABSTOP | ES_PASSWORD as u32 | ES_AUTOHSCROLL as u32, KEY, 12, 162, 456, 24);
-        add(w!("BUTTON"), "Copiar chave", WS_TABSTOP, COPY_KEY, 12, 194, 120, 26);
-        add(w!("BUTTON"), "Nova chave", WS_TABSTOP, NEW_KEY, 140, 194, 120, 26);
-        let edges = add(w!("BUTTON"), "Passar o cursor pela borda da tela (Ctrl+Alt+F12)", WS_TABSTOP | BS_AUTOCHECKBOX as u32, EDGES, 12, 234, 456, 22);
-        let startup = add(w!("BUTTON"), "Iniciar com o Windows (pede administrador)", WS_TABSTOP | BS_AUTOCHECKBOX as u32, STARTUP, 12, 260, 456, 22);
-        add(w!("STATIC"), "", 0x10 /* SS_ETCHEDHORZ */, 0, 12, 292, 456, 2);
-        add(w!("STATIC"), "", 0, STATUS, 12, 302, 456, 76);
-        add(w!("BUTTON"), "Salvar e reiniciar", WS_TABSTOP | BS_DEFPUSHBUTTON as u32, SAVE, 318, 392, 150, 28);
+        label("PCs: arraste cada caixa para a posição do PC, da esquerda para a direita", 12);
+        // The row of boxes is painted between here and the next line of controls.
+        add(w!("EDIT"), "", WS_TABSTOP | ES_AUTOHSCROLL as u32, NEW_IP, 12, 98, 150, 24);
+        add(w!("BUTTON"), "Adicionar IP", WS_TABSTOP, ADD, 168, 97, 90, 26);
+        add(w!("BUTTON"), "◀", WS_TABSTOP, LEFT, 270, 97, 36, 26);
+        add(w!("BUTTON"), "▶", WS_TABSTOP, RIGHT, 310, 97, 36, 26);
+        add(w!("BUTTON"), "Remover", WS_TABSTOP, REMOVE, 358, 97, 84, 26);
+        label(&format!("O IP deste PC é {}. A lista é a mesma em todos os PCs.", if me.is_empty() { "?" } else { &me }), 130);
+        label("PC principal (o que tem o mouse e o teclado)", 160);
+        add(w!("COMBOBOX"), "", WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32, MASTER, 12, 180, 220, 200);
+        label("Chave: a mesma em todos os PCs. Trate como senha.", 214);
+        add(w!("EDIT"), &key.unwrap_or_else(config::new_key), WS_TABSTOP | ES_PASSWORD as u32 | ES_AUTOHSCROLL as u32, KEY, 12, 234, 456, 24);
+        add(w!("BUTTON"), "Copiar chave", WS_TABSTOP, COPY_KEY, 12, 266, 120, 26);
+        add(w!("BUTTON"), "Nova chave", WS_TABSTOP, NEW_KEY, 140, 266, 120, 26);
+        let edges = add(w!("BUTTON"), "Passar o cursor pela borda da tela (Ctrl+Alt+F12)", WS_TABSTOP | BS_AUTOCHECKBOX as u32, EDGES, 12, 306, 456, 22);
+        let startup = add(w!("BUTTON"), "Iniciar com o Windows (pede administrador)", WS_TABSTOP | BS_AUTOCHECKBOX as u32, STARTUP, 12, 332, 456, 22);
+        add(w!("STATIC"), "", 0x10 /* SS_ETCHEDHORZ */, 0, 12, 364, 456, 2);
+        add(w!("STATIC"), "", 0, STATUS, 12, 374, 456, 76);
+        add(w!("BUTTON"), "Salvar e reiniciar", WS_TABSTOP | BS_DEFPUSHBUTTON as u32, SAVE, 318, 464, 150, 28);
 
         fill_master(h, master.as_deref());
         let node = NODE.lock().unwrap().clone();
@@ -107,7 +134,7 @@ unsafe fn build(h: HWND, dpi: u32) {
         check(startup, installed);
         refresh(h);
         SetTimer(h, 1, 1000, None);
-        SetFocus(GetDlgItem(h, IPS));
+        SetFocus(GetDlgItem(h, NEW_IP));
     }
 }
 
@@ -120,7 +147,88 @@ fn get(h: HWND, id: i32) -> String {
     }
 }
 
-fn ips(h: HWND) -> Vec<String> { get(h, IPS).split_whitespace().map(String::from).collect() }
+fn ips() -> Vec<String> { PCS.lock().unwrap().clone() }
+
+fn px(v: i32) -> i32 { v * DPI.load(Relaxed) as i32 / 96 }
+
+/// Mouse position of a message, in pixels at 96 dpi from the row's top left corner.
+fn in_row(lp: LPARAM) -> (i32, i32) {
+    let at = |v: isize| (v & 0xffff) as u16 as i16 as i32 * 96 / DPI.load(Relaxed) as i32;
+    (at(lp) - ROW_X, at(lp >> 16) - ROW_Y)
+}
+
+/// After the PCs changed: the master list follows them and the row is painted again.
+fn changed(h: HWND) {
+    fill_master(h, None);
+    redraw(h);
+}
+
+fn redraw(h: HWND) {
+    let r = RECT { left: px(ROW_X), top: px(ROW_Y), right: px(ROW_X + ROW_W), bottom: px(ROW_Y + layout::H) };
+    unsafe { InvalidateRect(h, &r, 1) };
+}
+
+/// One box per PC: its IP and, below it, whether it is this PC or the master.
+unsafe fn paint(h: HWND) {
+    unsafe {
+        let mut ps: PAINTSTRUCT = zeroed();
+        let dc = BeginPaint(h, &mut ps);
+        let old = SelectObject(dc, FONT.load(Relaxed) as HGDIOBJ);
+        SetBkMode(dc, 1 /* TRANSPARENT */);
+        SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+        let (pcs, me, master, sel) = (ips(), ME.lock().unwrap().clone(), get(h, MASTER), SEL.load(Relaxed));
+        let w_ = layout::width(pcs.len(), ROW_W);
+        for (i, ip) in pcs.iter().enumerate() {
+            let x = ROW_X + layout::left(i, pcs.len(), ROW_W);
+            let mut r = RECT { left: px(x), top: px(ROW_Y), right: px(x + w_), bottom: px(ROW_Y + layout::H) };
+            FillRect(dc, &r, GetSysColorBrush(COLOR_WINDOW));
+            FrameRect(dc, &r, GetSysColorBrush(if i == sel { COLOR_HIGHLIGHT } else { COLOR_WINDOWFRAME }));
+            if i == sel {
+                let inner = RECT { left: r.left + 1, top: r.top + 1, right: r.right - 1, bottom: r.bottom - 1 };
+                FrameRect(dc, &inner, GetSysColorBrush(COLOR_HIGHLIGHT));
+            }
+            let role = match (*ip == me, *ip == master) {
+                (true, true) => "este PC, principal",
+                (true, false) => "este PC",
+                (false, true) => "principal",
+                (false, false) => "",
+            };
+            let text = wide(&format!("{ip}\n{role}"));
+            r.top += px(10);
+            DrawTextW(dc, text.as_ptr(), -1, &mut r, DT_CENTER | DT_NOPREFIX | DT_WORDBREAK);
+        }
+        SelectObject(dc, old);
+        EndPaint(h, &ps);
+    }
+}
+
+/// Adds the IP typed in the box below the row, as the last PC on the right.
+fn add_pc(h: HWND) {
+    let ip = get(h, NEW_IP);
+    if config::addr(&ip).is_none() { return say(h, &format!("'{ip}' não é um IP (ex.: 192.168.0.10)")) }
+    if ips().contains(&ip) { return say(h, "Esse IP já está na lista.") }
+    let at = { let mut pcs = PCS.lock().unwrap(); pcs.push(ip); pcs.len() - 1 };
+    SEL.store(at, Relaxed);
+    unsafe { SetWindowTextW(GetDlgItem(h, NEW_IP), w!("")) };
+    changed(h);
+}
+
+/// Moves the selected box to position `to`; the selection follows it.
+fn move_to(h: HWND, to: usize) {
+    let from = SEL.load(Relaxed);
+    let n = { let mut pcs = PCS.lock().unwrap(); layout::mv(&mut pcs, from, to); pcs.len() };
+    if from != to && from < n && to < n {
+        SEL.store(to, Relaxed);
+        changed(h);
+    }
+}
+
+fn remove_pc(h: HWND) {
+    let at = SEL.load(Relaxed);
+    let n = { let mut pcs = PCS.lock().unwrap(); if at < pcs.len() { pcs.remove(at); } pcs.len() };
+    SEL.store(at.min(n.saturating_sub(1)), Relaxed);
+    changed(h);
+}
 
 /// The master list follows the IP list; the choice is kept while it is still in it.
 fn fill_master(h: HWND, keep: Option<&str>) {
@@ -128,7 +236,7 @@ fn fill_master(h: HWND, keep: Option<&str>) {
         let combo = GetDlgItem(h, MASTER);
         let keep = keep.map(String::from).unwrap_or_else(|| get(h, MASTER));
         SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-        let list = ips(h);
+        let list = ips();
         for ip in &list { SendMessageW(combo, CB_ADDSTRING, 0, wide(ip).as_ptr() as isize); }
         let at = list.iter().position(|i| *i == keep).unwrap_or(0);
         SendMessageW(combo, CB_SETCURSEL, at, 0);
@@ -146,7 +254,7 @@ fn refresh(h: HWND) {
 fn say(h: HWND, m: &str) { unsafe { MessageBoxW(h, wide(m).as_ptr(), w!("zero-board"), MB_OK | MB_ICONWARNING) }; }
 
 fn save(h: HWND) {
-    let (list, key, master) = (ips(h), get(h, KEY), get(h, MASTER));
+    let (list, key, master) = (ips(), get(h, KEY), get(h, MASTER));
     if list.len() < 2 { return say(h, "Ponha o IP de pelo menos dois PCs.") }
     let text = config::text(&key, &list, &master);
     let forced = env::var("ZB_NAME").ok();
@@ -177,7 +285,11 @@ unsafe extern "system" fn on_window(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
             WM_COMMAND => {
                 let (id, code) = ((wp & 0xffff) as i32, (wp >> 16) as u32);
                 match id {
-                    IPS if code == EN_CHANGE => fill_master(h, None),
+                    MASTER if code == CBN_SELCHANGE => redraw(h),
+                    ADD => add_pc(h),
+                    LEFT => move_to(h, SEL.load(Relaxed).saturating_sub(1)),
+                    RIGHT => move_to(h, SEL.load(Relaxed) + 1),
+                    REMOVE => remove_pc(h),
                     NEW_KEY => { SetWindowTextW(GetDlgItem(h, KEY), wide(&config::new_key()).as_ptr()); }
                     COPY_KEY => copy_secret(h, &get(h, KEY)),
                     EDGES => if let Some(n) = NODE.lock().unwrap().as_ref() {
@@ -193,6 +305,24 @@ unsafe extern "system" fn on_window(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 0
             }
+            WM_PAINT => { paint(h); 0 }
+            WM_LBUTTONDOWN => {
+                let (x, y) = in_row(lp);
+                if let Some(i) = layout::hit(x, y, ips().len(), ROW_W) {
+                    SEL.store(i, Relaxed);
+                    DRAG.store(true, Relaxed);
+                    SetCapture(h);
+                    redraw(h);
+                }
+                0
+            }
+            // The box follows the cursor: it takes the position under it and the others make room.
+            WM_MOUSEMOVE => {
+                if DRAG.load(Relaxed) { move_to(h, layout::slot(in_row(lp).0, ips().len(), ROW_W)); }
+                0
+            }
+            WM_LBUTTONUP => { if DRAG.swap(false, Relaxed) { ReleaseCapture(); } 0 }
+            WM_CAPTURECHANGED => { DRAG.store(false, Relaxed); 0 }
             WM_TIMER => { refresh(h); 0 }
             WM_CLOSE => { DestroyWindow(h); 0 }
             WM_DESTROY => { PostQuitMessage(0); 0 }
