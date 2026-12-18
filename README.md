@@ -11,17 +11,16 @@ Só o principal abre porta no firewall (TCP 15100, a mesma do Mouse Without Bord
 
 ## Instalar
 
-1. Fixe o IP de cada PC (reserva de DHCP no roteador, ou IP estático no Windows). Veja o IP atual com `ipconfig`.
-2. No PC principal, em um terminal na pasta do `zero-board.exe`, com os IPs da esquerda para a direita, o principal primeiro:
-   `.\zero-board init 192.168.0.10 192.168.0.11`
-   Se o principal não ficar à esquerda, troque a linha `master =` no `zero-board.conf`.
-3. Copie `zero-board.exe` e `zero-board.conf` para os outros PCs. O `zero-board.conf` contém a chave: trate como senha.
-4. Em cada PC: `.\zero-board install`. Cada PC se reconhece pelo próprio IP na lista.
+1. Fixe o IP de cada PC (reserva de DHCP no roteador, ou IP estático no Windows).
+2. No PC principal, abra o `zero-board.exe`. A janela de configurações já vem com o IP deste PC e uma chave nova.
+   Complete a lista de IPs (da esquerda para a direita), escolha o PC principal e clique em **Salvar e reiniciar**.
+3. Clique em **Copiar chave** e passe a chave para os outros PCs (ela não entra no histórico da área de transferência).
+4. Em cada outro PC: copie o `zero-board.exe`, abra, digite a mesma lista de IPs, cole a chave, escolha o mesmo principal e salve.
+5. Marque **Iniciar com o Windows** em cada PC (pede administrador).
 
-Porta diferente: `192.168.0.11:25000`. Se um IP mudar, edite o `zero-board.conf` em todos os PCs e rode `install` de novo.
-Desligue o Mouse Without Borders antes: os dois usam a porta 15100 e capturam o mesmo mouse.
-
-Teste sem instalar: `.\zero-board run` (feche pelo ícone perto do relógio). Remover: `.\zero-board uninstall`.
+Depois, as configurações abrem pelo ícone perto do relógio. Pelo terminal também funciona: `.\zero-board init IP1 IP2`,
+`.\zero-board install`, `.\zero-board uninstall` e `.\zero-board run`.
+Porta diferente: `192.168.0.11:25000`. Desligue o Mouse Without Borders antes: os dois usam a porta 15100 e capturam o mesmo mouse.
 
 ## Usar
 
